@@ -1,0 +1,190 @@
+{% extends "base.html" %}
+
+{% set base = "dir=" ~ directory ~ "&hidden=" ~ ('1' if show_hidden else '0') %}
+
+{% block toolbar %}
+  <form class="toolbar" method="get" action="/">
+    <input type="text" name="dir" value="{{ directory }}" placeholder="Enter directory path..." />
+    <input type="hidden" name="sort" value="{{ sort_key }}" />
+    <input type="hidden" name="order" value="{{ sort_dir }}" />
+    {% if show_hidden %}<input type="hidden" name="hidden" value="1" />{% endif %}
+    <button type="submit">Go</button>
+    {% if directory %}
+      <a class="btn" href="/?dir={{ parent }}&hidden={{ '1' if show_hidden else '0' }}&sort={{ sort_key }}&order={{ sort_dir }}">Up</a>
+    {% endif %}
+    <button type="button" class="btn-delete" id="deleteBtn" disabled onclick="confirmDelete()">
+      Delete Selected (<span id="selectedCount">0</span>)
+    </button>
+  </form>
+{% endblock %}
+
+{% block filters %}
+  <div class="filters">
+    <label>
+      <input type="checkbox" onchange="window.location='/?dir={{ directory }}&sort={{ sort_key }}&order={{ sort_dir }}&hidden=' + (this.checked ? '1' : '0')" {{ 'checked' if show_hidden }} />
+      Show hidden
+    </label>
+    <span id="sizeStatus" class="count" style="margin-left:auto">Calculating directory sizes...</span>
+  </div>
+{% endblock %}
+
+{% block content %}
+  {% if entries %}
+    <div class="info-bar">
+      <span class="count">{{ entries|length }} items in {{ directory }}</span>
+      <span class="total-size" id="totalSize"></span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:40px"><input type="checkbox" id="selectAll" onclick="toggleAll()" /></th>
+          <th style="width:60px">
+            {% if sort_key == "type" %}
+              {% set next_order = "asc" if sort_dir == "desc" else "desc" %}
+              <a href="/?{{ base }}&sort=type&order={{ next_order }}" class="active">
+                Type <span class="arrow">{{ "\u25B2" if sort_dir == "asc" else "\u25BC" }}</span>
+              </a>
+            {% else %}
+              <a href="/?{{ base }}&sort=type&order=asc">Type</a>
+            {% endif %}
+          </th>
+          <th>
+            {% if sort_key == "name" %}
+              {% set next_order = "asc" if sort_dir == "desc" else "desc" %}
+              <a href="/?{{ base }}&sort=name&order={{ next_order }}" class="active">
+                Name <span class="arrow">{{ "\u25B2" if sort_dir == "asc" else "\u25BC" }}</span>
+              </a>
+            {% else %}
+              <a href="/?{{ base }}&sort=name&order=asc">Name</a>
+            {% endif %}
+          </th>
+          <th style="text-align:right">
+            <a href="#" id="sizeSortLink" onclick="sortBySize(event)" class="{{ 'active' if sort_key == 'size' }}">
+              Size <span class="arrow" id="sizeArrow">{{ "\u25BC" if sort_key == "size" and sort_dir == "desc" else ("\u25B2" if sort_key == "size" else "") }}</span>
+            </a>
+          </th>
+          <th style="width:130px"></th>
+          <th>
+            {% if sort_key == "modified" %}
+              {% set next_order = "asc" if sort_dir == "desc" else "desc" %}
+              <a href="/?{{ base }}&sort=modified&order={{ next_order }}" class="active">
+                Modified <span class="arrow">{{ "\u25B2" if sort_dir == "asc" else "\u25BC" }}</span>
+              </a>
+            {% else %}
+              <a href="/?{{ base }}&sort=modified&order=desc">Modified</a>
+            {% endif %}
+          </th>
+        </tr>
+      </thead>
+      <tbody id="entryTable">
+        {% for e in entries %}
+        <tr data-path="{{ e.path }}" data-type="{{ e.type }}" data-name="{{ e.name }}" data-size="{{ e.size }}" data-modified="{{ e.modified }}">
+          <td><input type="checkbox" class="item-cb" onchange="updateSelection()" /></td>
+          <td><span class="type-badge {{ 'type-dir' if e.type == 'dir' else 'type-file' }}">{{ e.type }}</span></td>
+          <td class="name-cell">
+            {% if e.type == "dir" %}
+              <a href="/?dir={{ e.path }}&hidden={{ '1' if show_hidden else '0' }}">{{ e.name }}/</a>
+            {% else %}
+              {{ e.name }}
+            {% endif %}
+          </td>
+          <td class="size-cell">{{ e.size_display if e.size >= 0 else "..." }}</td>
+          <td class="bar-cell">
+            <div class="bar-bg">
+              <div class="bar-fill {{ 'dir-bar' if e.type == 'dir' }}" style="width:0%"></div>
+            </div>
+          </td>
+          <td class="date-cell" data-ts="{{ e.modified }}"></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% elif not error %}
+    <div class="empty">No items in this directory.</div>
+  {% endif %}
+{% endblock %}
+
+{% block scripts %}
+  <script>
+    const DIR = "{{ directory }}";
+    let sizeSortDir = "{{ sort_dir }}";
+    let sizesLoaded = false;
+
+    // Format dates
+    document.querySelectorAll('.date-cell[data-ts]').forEach(cell => {
+      const ts = parseFloat(cell.dataset.ts);
+      if (!isNaN(ts)) {
+        cell.textContent = new Date(ts * 1000).toLocaleString();
+      }
+    });
+
+    // Format bytes to human-readable
+    function fmtSize(bytes) {
+      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      let i = 0;
+      let size = bytes;
+      while (size >= 1024 && i < units.length - 1) { size /= 1024; i++; }
+      return size.toFixed(1) + ' ' + units[i];
+    }
+
+    // Fetch dir sizes async
+    fetch('/api/sizes?dir=' + encodeURIComponent(DIR))
+      .then(r => r.json())
+      .then(data => {
+        const sizes = data.sizes || {};
+        let total = 0;
+        const rows = document.querySelectorAll('#entryTable tr');
+
+        rows.forEach(row => {
+          const name = row.dataset.name;
+          const type = row.dataset.type;
+          if (type === 'dir' && sizes[name] !== undefined) {
+            row.dataset.size = sizes[name];
+            row.querySelector('.size-cell').textContent = fmtSize(sizes[name]);
+          }
+          total += parseInt(row.dataset.size) || 0;
+        });
+
+        // Update bars
+        rows.forEach(row => {
+          const size = parseInt(row.dataset.size) || 0;
+          const pct = total > 0 ? (size / total * 100) : 0;
+          row.querySelector('.bar-fill').style.width = pct + '%';
+        });
+
+        document.getElementById('totalSize').textContent = 'Total: ' + fmtSize(total);
+        document.getElementById('sizeStatus').textContent = 'Click a folder to drill in. Sizes include all nested contents.';
+        sizesLoaded = true;
+
+        // Auto-sort by size desc if that's the current sort
+        {% if sort_key == "size" %}
+        doSizeSort();
+        {% endif %}
+      })
+      .catch(() => {
+        document.getElementById('sizeStatus').textContent = 'Could not calculate sizes.';
+      });
+
+    function doSizeSort() {
+      const tbody = document.getElementById('entryTable');
+      if (!tbody) return;
+      const rows = Array.from(tbody.querySelectorAll('tr'));
+      const desc = sizeSortDir === 'desc';
+      rows.sort((a, b) => {
+        const sa = parseInt(a.dataset.size) || 0;
+        const sb = parseInt(b.dataset.size) || 0;
+        return desc ? sb - sa : sa - sb;
+      });
+      rows.forEach(r => tbody.appendChild(r));
+    }
+
+    function sortBySize(e) {
+      e.preventDefault();
+      if (!sizesLoaded) return;
+      sizeSortDir = sizeSortDir === 'desc' ? 'asc' : 'desc';
+      document.getElementById('sizeArrow').textContent = sizeSortDir === 'asc' ? '\u25B2' : '\u25BC';
+      document.getElementById('sizeSortLink').classList.add('active');
+      doSizeSort();
+    }
+  </script>
+{% endblock %}

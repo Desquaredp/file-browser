@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+
+{% set base = "dir=" ~ directory ~ "&depth=" ~ depth ~ "&hidden=" ~ ('1' if show_hidden else '0') %}
+{% set base_sort = base ~ "&sort=" ~ sort_key ~ "&order=" ~ sort_dir %}
+
+{% block toolbar %}
+  <form class="toolbar" method="get" action="/files">
+    <input type="text" name="dir" value="{{ directory }}" placeholder="Enter directory path..." />
+    <input type="hidden" name="depth" value="{{ depth }}" />
+    <input type="hidden" name="sort" value="{{ sort_key }}" />
+    <input type="hidden" name="order" value="{{ sort_dir }}" />
+    {% if show_hidden %}<input type="hidden" name="hidden" value="1" />{% endif %}
+    <button type="submit">Go</button>
+    {% if directory %}
+      <a class="btn" href="/files?dir={{ parent }}&depth={{ depth }}&hidden={{ '1' if show_hidden else '0' }}&sort={{ sort_key }}&order={{ sort_dir }}">Up</a>
+    {% endif %}
+    <button type="button" class="btn-delete" id="deleteBtn" disabled onclick="confirmDelete()">
+      Delete Selected (<span id="selectedCount">0</span>)
+    </button>
+  </form>
+{% endblock %}
+
+{% block filters %}
+  <form class="filters" method="get" action="/files">
+    <input type="hidden" name="dir" value="{{ directory }}" />
+    <input type="hidden" name="sort" value="{{ sort_key }}" />
+    <input type="hidden" name="order" value="{{ sort_dir }}" />
+    <label>
+      Depth:
+      <input type="number" name="depth" value="{{ depth }}" min="1" max="20" onchange="this.form.submit()" />
+    </label>
+    <label>
+      <input type="checkbox" name="hidden" value="1" {{ 'checked' if show_hidden }} onchange="this.form.submit()" />
+      Show hidden
+    </label>
+    <span class="count" style="margin-left:auto">Files &lt;1 KB hidden &middot; Skipping: node_modules, .git, .cache, Library, venvs, ...</span>
+  </form>
+{% endblock %}
+
+{% block content %}
+  {% if files %}
+    <div class="info-bar">
+      <span class="count">Showing {{ files|length }} of {{ total }} file{{ 's' if total != 1 }} (page {{ page }}/{{ pages }})</span>
+      <span class="total-size">Total: {{ total_size }}</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:40px"><input type="checkbox" id="selectAll" onclick="toggleAll()" /></th>
+          {% macro sort_header(key, label, extra_style="") %}
+            {% if sort_key == key %}
+              {% set next_order = "asc" if sort_dir == "desc" else "desc" %}
+              <th {{ extra_style }}>
+                <a href="/files?{{ base }}&sort={{ key }}&order={{ next_order }}" class="active">
+                  {{ label }} <span class="arrow">{{ "\u25B2" if sort_dir == "asc" else "\u25BC" }}</span>
+                </a>
+              </th>
+            {% else %}
+              <th {{ extra_style }}>
+                <a href="/files?{{ base }}&sort={{ key }}&order=asc">{{ label }}</a>
+              </th>
+            {% endif %}
+          {% endmacro %}
+          {{ sort_header("name", "Name") }}
+          {{ sort_header("folder", "Folder") }}
+          {{ sort_header("size", "Size", 'style="text-align:right"') }}
+          {{ sort_header("modified", "Modified") }}
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in files %}
+        <tr data-path="{{ f.path }}" data-type="file" data-folder="{{ f.folder }}">
+          <td><input type="checkbox" class="item-cb" onchange="updateSelection()" /></td>
+          <td title="{{ f.name }}">{{ f.name }}</td>
+          <td class="folder-cell" title="{{ f.folder }}">{{ f.folder if f.folder else "." }}</td>
+          <td class="size-cell">{{ f.size_display }}</td>
+          <td class="date-cell" data-ts="{{ f.modified }}"></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if pages > 1 %}
+    <div class="pagination">
+      <a href="/files?{{ base_sort }}&page={{ page - 1 }}" class="{{ 'disabled' if page <= 1 }}">Prev</a>
+      {% for p in range(1, pages + 1) %}
+        {% if p == page %}
+          <span class="current">{{ p }}</span>
+        {% elif p <= 3 or p >= pages - 2 or (p >= page - 1 and p <= page + 1) %}
+          <a href="/files?{{ base_sort }}&page={{ p }}">{{ p }}</a>
+        {% elif p == 4 or p == pages - 3 %}
+          <span class="current">...</span>
+        {% endif %}
+      {% endfor %}
+      <a href="/files?{{ base_sort }}&page={{ page + 1 }}" class="{{ 'disabled' if page >= pages }}">Next</a>
+    </div>
+    {% endif %}
+  {% elif not error %}
+    <div class="empty">No files in this directory.</div>
+  {% endif %}
+{% endblock %}
+
+{% block scripts %}
+  <script>
+    document.querySelectorAll('.date-cell[data-ts]').forEach(cell => {
+      const ts = parseFloat(cell.dataset.ts);
+      if (!isNaN(ts)) {
+        cell.textContent = new Date(ts * 1000).toLocaleString();
+      }
+    });
+  </script>
+{% endblock %}
